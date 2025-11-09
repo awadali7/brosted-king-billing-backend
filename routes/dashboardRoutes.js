@@ -2,6 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const db = require("../config/database");
+const { authenticateToken } = require("../middleware/auth");
 
 /**
  * @swagger
@@ -22,7 +23,7 @@ const db = require("../config/database");
  *       500:
  *         description: Server error
  */
-router.get("/", async (req, res) => {
+router.get("/", authenticateToken, async (req, res) => {
     try {
         const { date } = req.query;
         const today = date || new Date().toISOString().split("T")[0];
@@ -61,13 +62,10 @@ router.get("/", async (req, res) => {
             [today]
         );
 
-        const todayRevenue =
-            parseFloat(todayBills.rows[0].revenue) || 0;
-        const todayExtraIncome =
-            parseFloat(todayIncome.rows[0].total) || 0;
+        const todayRevenue = parseFloat(todayBills.rows[0].revenue) || 0;
+        const todayExtraIncome = parseFloat(todayIncome.rows[0].total) || 0;
         const todayTotalIncome = todayRevenue + todayExtraIncome;
-        const todayTotalExpenses =
-            parseFloat(todayExpenses.rows[0].total) || 0;
+        const todayTotalExpenses = parseFloat(todayExpenses.rows[0].total) || 0;
         const todayProfit = todayTotalIncome - todayTotalExpenses;
 
         // === THIS MONTH'S STATS ===
@@ -95,13 +93,10 @@ router.get("/", async (req, res) => {
             [firstDayOfMonth, currentDate]
         );
 
-        const monthRevenue =
-            parseFloat(monthBills.rows[0].revenue) || 0;
-        const monthExtraIncome =
-            parseFloat(monthIncome.rows[0].total) || 0;
+        const monthRevenue = parseFloat(monthBills.rows[0].revenue) || 0;
+        const monthExtraIncome = parseFloat(monthIncome.rows[0].total) || 0;
         const monthTotalIncome = monthRevenue + monthExtraIncome;
-        const monthTotalExpenses =
-            parseFloat(monthExpenses.rows[0].total) || 0;
+        const monthTotalExpenses = parseFloat(monthExpenses.rows[0].total) || 0;
         const monthProfit = monthTotalIncome - monthTotalExpenses;
 
         // === TOP SELLING ITEMS (Last 7 days) ===
@@ -213,7 +208,9 @@ router.get("/", async (req, res) => {
         if (todayProfit < 0) {
             alerts.push({
                 type: "danger",
-                message: `Negative profit today: ₹${Math.abs(todayProfit).toFixed(2)}`,
+                message: `Negative profit today: ₹${Math.abs(
+                    todayProfit
+                ).toFixed(2)}`,
                 action: "Review expenses",
             });
         }
@@ -259,7 +256,9 @@ router.get("/", async (req, res) => {
                     profit: todayProfit,
                     profit_margin:
                         todayTotalIncome > 0
-                            ? ((todayProfit / todayTotalIncome) * 100).toFixed(2)
+                            ? ((todayProfit / todayTotalIncome) * 100).toFixed(
+                                  2
+                              )
                             : 0,
                     bills: {
                         total: parseInt(todayBills.rows[0].total_bills),
@@ -276,7 +275,9 @@ router.get("/", async (req, res) => {
                     profit: monthProfit,
                     profit_margin:
                         monthTotalIncome > 0
-                            ? ((monthProfit / monthTotalIncome) * 100).toFixed(2)
+                            ? ((monthProfit / monthTotalIncome) * 100).toFixed(
+                                  2
+                              )
                             : 0,
                     bills: {
                         total: parseInt(monthBills.rows[0].total_bills),
@@ -421,7 +422,11 @@ router.get("/comparison", async (req, res) => {
         const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
             .toISOString()
             .split("T")[0];
-        const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+        const lastMonthStart = new Date(
+            now.getFullYear(),
+            now.getMonth() - 1,
+            1
+        )
             .toISOString()
             .split("T")[0];
         const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0)
@@ -448,7 +453,10 @@ router.get("/comparison", async (req, res) => {
         const lastMonthRev = parseFloat(lastMonthRevenue.rows[0].revenue);
         const monthlyGrowth =
             lastMonthRev > 0
-                ? (((thisMonthRev - lastMonthRev) / lastMonthRev) * 100).toFixed(2)
+                ? (
+                      ((thisMonthRev - lastMonthRev) / lastMonthRev) *
+                      100
+                  ).toFixed(2)
                 : 0;
 
         res.json({
@@ -480,4 +488,3 @@ router.get("/comparison", async (req, res) => {
 });
 
 module.exports = router;
-

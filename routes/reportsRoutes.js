@@ -1,6 +1,7 @@
 // routes/reportsRoutes.js
 const express = require("express");
 const router = express.Router();
+const { authenticateToken } = require("../middleware/auth");
 
 // Import all report route modules
 const salesReports = require("./reports/salesReports");
@@ -9,7 +10,6 @@ const monthlyReports = require("./reports/monthlyReports");
 const itemsReports = require("./reports/itemsReports");
 const profitLossReports = require("./reports/profitLossReports");
 const gstReports = require("./reports/gstReports");
-
 /**
  * @swagger
  * tags:
@@ -37,7 +37,7 @@ const gstReports = require("./reports/gstReports");
  *       200:
  *         description: List of available report endpoints
  */
-router.get("/", (req, res) => {
+router.get("/", authenticateToken, (req, res) => {
     res.json({
         success: true,
         message: "Reports API - Available report types",

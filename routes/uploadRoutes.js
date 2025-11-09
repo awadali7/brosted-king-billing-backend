@@ -4,6 +4,7 @@ const router = express.Router();
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
+const { authenticateToken } = require("../middleware/auth");
 
 // Create uploads directory if it doesn't exist
 const uploadsDir = path.join(__dirname, "../uploads");
@@ -103,7 +104,7 @@ const upload = multer({
  *       500:
  *         description: Server error
  */
-router.post("/:type", upload.single("file"), (req, res) => {
+router.post("/:type", authenticateToken, upload.single("file"), (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({
@@ -170,38 +171,43 @@ router.post("/:type", upload.single("file"), (req, res) => {
  *       500:
  *         description: Server error
  */
-router.post("/multiple/:type", upload.array("files", 10), (req, res) => {
-    try {
-        if (!req.files || req.files.length === 0) {
-            return res.status(400).json({
+router.post(
+    "/multiple/:type",
+    authenticateToken,
+    upload.array("files", 10),
+    (req, res) => {
+        try {
+            if (!req.files || req.files.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "No files uploaded",
+                });
+            }
+
+            const uploadedFiles = req.files.map((file) => ({
+                filename: file.filename,
+                originalname: file.originalname,
+                mimetype: file.mimetype,
+                size: file.size,
+                url: `/uploads/${req.params.type}/${file.filename}`,
+                path: file.path,
+            }));
+
+            res.json({
+                success: true,
+                message: `${uploadedFiles.length} file(s) uploaded successfully`,
+                data: uploadedFiles,
+            });
+        } catch (error) {
+            console.error("Error uploading files:", error);
+            res.status(500).json({
                 success: false,
-                message: "No files uploaded",
+                message: "Failed to upload files",
+                error: error.message,
             });
         }
-
-        const uploadedFiles = req.files.map((file) => ({
-            filename: file.filename,
-            originalname: file.originalname,
-            mimetype: file.mimetype,
-            size: file.size,
-            url: `/uploads/${req.params.type}/${file.filename}`,
-            path: file.path,
-        }));
-
-        res.json({
-            success: true,
-            message: `${uploadedFiles.length} file(s) uploaded successfully`,
-            data: uploadedFiles,
-        });
-    } catch (error) {
-        console.error("Error uploading files:", error);
-        res.status(500).json({
-            success: false,
-            message: "Failed to upload files",
-            error: error.message,
-        });
     }
-});
+);
 
 /**
  * @swagger
@@ -223,7 +229,7 @@ router.post("/multiple/:type", upload.array("files", 10), (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/list/:type", (req, res) => {
+router.get("/list/:type", authenticateToken, (req, res) => {
     try {
         const type = req.params.type;
         const dirPath = path.join(uploadsDir, type);
@@ -294,7 +300,7 @@ router.get("/list/:type", (req, res) => {
  *       500:
  *         description: Server error
  */
-router.delete("/:type/:filename", (req, res) => {
+router.delete("/:type/:filename", authenticateToken, (req, res) => {
     try {
         const { type, filename } = req.params;
         const filePath = path.join(uploadsDir, type, filename);
@@ -332,7 +338,7 @@ router.delete("/:type/:filename", (req, res) => {
  *       200:
  *         description: Upload configuration
  */
-router.get("/info", (req, res) => {
+router.get("/info", authenticateToken, (req, res) => {
     res.json({
         success: true,
         message: "Upload configuration",

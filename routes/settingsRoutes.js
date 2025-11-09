@@ -2,6 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const db = require("../config/database");
+const { authenticateToken } = require("../middleware/auth");
 
 /**
  * @swagger
@@ -42,7 +43,7 @@ const db = require("../config/database");
  *       500:
  *         description: Server error
  */
-router.get("/", async (req, res) => {
+router.get("/", authenticateToken, async (req, res) => {
     try {
         const result = await db.query(
             `SELECT * FROM settings ORDER BY setting_key`
@@ -104,7 +105,7 @@ router.get("/", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/:key", async (req, res) => {
+router.get("/:key", authenticateToken, async (req, res) => {
     try {
         const { key } = req.params;
 
@@ -187,7 +188,7 @@ router.get("/:key", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.put("/:key", async (req, res) => {
+router.put("/:key", authenticateToken, async (req, res) => {
     try {
         const { key } = req.params;
         const { value } = req.body;
@@ -307,7 +308,7 @@ router.put("/:key", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.put("/bulk/update", async (req, res) => {
+router.put("/bulk/update", authenticateToken, async (req, res) => {
     const client = await db.pool.connect();
 
     try {

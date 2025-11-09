@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 const db = require("../config/database");
 const { sendBillEmail } = require("../services/emailService");
+const { authenticateToken } = require("../middleware/auth");
 
 /**
  * @swagger
@@ -134,7 +135,7 @@ const { sendBillEmail } = require("../services/emailService");
  *       500:
  *         description: Server error
  */
-router.get("/", async (req, res) => {
+router.get("/", authenticateToken, async (req, res) => {
     try {
         const {
             page = 1,
@@ -236,7 +237,7 @@ router.get("/", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/today", async (req, res) => {
+router.get("/today", authenticateToken, async (req, res) => {
     try {
         // Get today's bills
         const billsResult = await db.query(
@@ -312,7 +313,7 @@ router.get("/today", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/search", async (req, res) => {
+router.get("/search", authenticateToken, async (req, res) => {
     try {
         const { q } = req.query;
 
@@ -390,7 +391,7 @@ router.get("/search", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/:id", async (req, res) => {
+router.get("/:id", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -491,7 +492,7 @@ router.get("/:id", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.post("/", async (req, res) => {
+router.post("/", authenticateToken, async (req, res) => {
     const client = await db.pool.connect();
 
     try {
@@ -734,7 +735,7 @@ router.post("/", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.put("/:id", async (req, res) => {
+router.put("/:id", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
         const { payment_status, payment_method, notes, send_email } = req.body;
@@ -818,7 +819,7 @@ router.put("/:id", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", authenticateToken, async (req, res) => {
     const client = await db.pool.connect();
 
     try {
@@ -887,7 +888,7 @@ router.delete("/:id", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/:id/print", async (req, res) => {
+router.get("/:id/print", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -951,7 +952,7 @@ router.get("/:id/print", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.post("/:id/send-email", async (req, res) => {
+router.post("/:id/send-email", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
 

@@ -2,6 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const db = require("../config/database");
+const { authenticateToken } = require("../middleware/auth");
 
 /**
  * @swagger
@@ -97,7 +98,7 @@ const db = require("../config/database");
  *       500:
  *         description: Server error
  */
-router.get("/", async (req, res) => {
+router.get("/", authenticateToken, async (req, res) => {
     try {
         const {
             page = 1,
@@ -202,7 +203,7 @@ router.get("/", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/summary", async (req, res) => {
+router.get("/summary", authenticateToken, async (req, res) => {
     try {
         const { start_date, end_date } = req.query;
 
@@ -301,7 +302,7 @@ router.get("/summary", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/:id", async (req, res) => {
+router.get("/:id", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -377,7 +378,7 @@ router.get("/:id", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.post("/", async (req, res) => {
+router.post("/", authenticateToken, async (req, res) => {
     try {
         const {
             amount,
@@ -500,7 +501,7 @@ router.post("/", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.put("/:id", async (req, res) => {
+router.put("/:id", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
         const { amount, source, description, date, payment_method, notes } =
@@ -604,7 +605,7 @@ router.put("/:id", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
 

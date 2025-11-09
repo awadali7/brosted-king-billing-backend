@@ -54,11 +54,19 @@ router.get("/", async (req, res) => {
             [startDate, endDate]
         );
 
-        // Extra income summary
-        const incomeSummary = await db.query(
+        // Extra income summary - get total first
+        const incomeTotalQuery = await db.query(
             `SELECT 
                 COALESCE(SUM(amount), 0) as total_income,
-                COUNT(*) as total_records,
+                COUNT(*) as total_records
+             FROM extra_income
+             WHERE date BETWEEN $1 AND $2`,
+            [startDate, endDate]
+        );
+
+        // Income by source
+        const incomeBySource = await db.query(
+            `SELECT 
                 json_object_agg(source, income_data) as by_source
              FROM (
                 SELECT 
@@ -75,11 +83,30 @@ router.get("/", async (req, res) => {
             [startDate, endDate]
         );
 
-        // Expenses summary
-        const expensesSummary = await db.query(
+        // Combine results
+        const incomeSummary = {
+            rows: [
+                {
+                    total_income: incomeTotalQuery.rows[0].total_income,
+                    total_records: incomeTotalQuery.rows[0].total_records,
+                    by_source: incomeBySource.rows[0]?.by_source || {},
+                },
+            ],
+        };
+
+        // Expenses summary - get total first
+        const expensesTotalQuery = await db.query(
             `SELECT 
-                COALESCE(SUM(e.amount), 0) as total_expenses,
-                COUNT(*) as total_records,
+                COALESCE(SUM(amount), 0) as total_expenses,
+                COUNT(*) as total_records
+             FROM expenses
+             WHERE date BETWEEN $1 AND $2`,
+            [startDate, endDate]
+        );
+
+        // Expenses by category
+        const expensesByCategory = await db.query(
+            `SELECT 
                 json_object_agg(ec.name, expense_data) as by_category
              FROM (
                 SELECT 
@@ -96,6 +123,17 @@ router.get("/", async (req, res) => {
              JOIN expense_categories ec ON subquery.category_id = ec.id`,
             [startDate, endDate]
         );
+
+        // Combine results
+        const expensesSummary = {
+            rows: [
+                {
+                    total_expenses: expensesTotalQuery.rows[0].total_expenses,
+                    total_records: expensesTotalQuery.rows[0].total_records,
+                    by_category: expensesByCategory.rows[0]?.by_category || {},
+                },
+            ],
+        };
 
         // Daily breakdown
         const dailyBreakdown = await db.query(

@@ -2,6 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const db = require("../config/database");
+const { authenticateToken } = require("../middleware/auth");
 
 /**
  * @swagger
@@ -109,7 +110,7 @@ const db = require("../config/database");
  *       500:
  *         description: Server error
  */
-router.get("/", async (req, res) => {
+router.get("/", authenticateToken, async (req, res) => {
     try {
         const { category_id, available } = req.query;
 
@@ -189,7 +190,7 @@ router.get("/", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/:id", async (req, res) => {
+router.get("/:id", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -270,7 +271,7 @@ router.get("/:id", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.post("/", async (req, res) => {
+router.post("/", authenticateToken, async (req, res) => {
     try {
         const { name, description, make_price, price, category_id, image_url } =
             req.body;
@@ -400,7 +401,7 @@ router.post("/", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.put("/:id", async (req, res) => {
+router.put("/:id", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
         const {
@@ -522,7 +523,7 @@ router.put("/:id", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -575,7 +576,7 @@ router.delete("/:id", async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.get("/category/:categoryId", async (req, res) => {
+router.get("/category/:categoryId", authenticateToken, async (req, res) => {
     try {
         const { categoryId } = req.params;
 
