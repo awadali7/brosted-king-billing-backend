@@ -736,12 +736,24 @@ router.post("/", authenticateToken, async (req, res) => {
  *         description: Server error
  */
 router.put("/:id", authenticateToken, async (req, res) => {
+    const client = await db.pool.connect();
     try {
         const { id } = req.params;
-        const { payment_status, payment_method, notes, send_email } = req.body;
+        const {
+            payment_status,
+            payment_method,
+            notes,
+            send_email,
+            customer_name,
+            customer_phone,
+            customer_email,
+            discount_percentage,
+            tax_percentage,
+            items,
+        } = req.body;
 
         // Check if bill exists
-        const checkResult = await db.query(
+        const checkResult = await client.query(
             "SELECT * FROM bills WHERE id = $1",
             [id]
         );
@@ -753,21 +765,192 @@ router.put("/:id", authenticateToken, async (req, res) => {
             });
         }
 
-        // Update bill
-        const result = await db.query(
-            `UPDATE bills
-             SET payment_status = COALESCE($1, payment_status),
-                 payment_method = COALESCE($2, payment_method),
-                 notes = COALESCE($3, notes),
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE id = $4
-             RETURNING *`,
-            [payment_status, payment_method, notes, id]
-        );
+        const existing = checkResult.rows[0];
 
-        // Fetch bill items
-        const itemsResult = await db.query(
-            `SELECT * FROM bill_items WHERE bill_id = $1 ORDER BY id`,
+        await client.query("BEGIN");
+
+        let updatedItems = null;
+
+        // If items provided, recalculate all financials
+        if (items && Array.isArray(items) && items.length > 0) {
+            // Validate each item still exists and is available
+            let subtotal = 0;
+            const validatedItems = [];
+
+            for (const item of items) {
+                if (!item.item_id || !item.item_type || !item.quantity || item.quantity <= 0) {
+                    await client.query("ROLLBACK");
+                    return res.status(400).json({
+                        success: false,
+                        message: "Each item must have item_id, item_type, and valid quantity",
+                    });
+                }
+
+                let itemData;
+                if (item.item_type === "menu_item") {
+                    const r = await client.query(
+                        "SELECT id, name, price FROM menu_items WHERE id = $1",
+                        [item.item_id]
+                    );
+                    if (r.rows.length === 0) {
+                        await client.query("ROLLBACK");
+                        return res.status(400).json({ success: false, message: `Menu item ${item.item_id} not found` });
+                    }
+                    itemData = r.rows[0];
+                } else if (item.item_type === "combo") {
+                    const r = await client.query(
+                        "SELECT id, name, price FROM combos WHERE id = $1",
+                        [item.item_id]
+                    );
+                    if (r.rows.length === 0) {
+                        await client.query("ROLLBACK");
+                        return res.status(400).json({ success: false, message: `Combo ${item.item_id} not found` });
+                    }
+                    itemData = r.rows[0];
+                } else {
+                    await client.query("ROLLBACK");
+                    return res.status(400).json({ success: false, message: "item_type must be menu_item or combo" });
+                }
+
+                const unitPrice = parseFloat(itemData.price);
+                const totalPrice = unitPrice * item.quantity;
+                subtotal += totalPrice;
+
+                validatedItems.push({
+                    item_id: item.item_id,
+                    item_type: item.item_type,
+                    item_name: itemData.name,
+                    quantity: item.quantity,
+                    unit_price: unitPrice,
+                    total_price: totalPrice,
+                });
+            }
+
+            const finalDiscount = discount_percentage !== undefined ? parseFloat(discount_percentage) : parseFloat(existing.discount_percentage);
+            const finalTax = tax_percentage !== undefined ? parseFloat(tax_percentage) : parseFloat(existing.tax_percentage);
+
+            const discountAmount = (subtotal * finalDiscount) / 100;
+            const afterDiscount = subtotal - discountAmount;
+            const taxAmount = (afterDiscount * finalTax) / 100;
+            const totalAmount = afterDiscount + taxAmount;
+
+            // Delete old items and re-insert
+            await client.query("DELETE FROM bill_items WHERE bill_id = $1", [id]);
+            for (const item of validatedItems) {
+                await client.query(
+                    `INSERT INTO bill_items (bill_id, item_id, item_type, item_name, quantity, unit_price, total_price)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                    [id, item.item_id, item.item_type, item.item_name, item.quantity, item.unit_price, item.total_price]
+                );
+            }
+
+            await client.query(
+                `UPDATE bills SET
+                    customer_name    = COALESCE($1, customer_name),
+                    customer_phone   = COALESCE($2, customer_phone),
+                    customer_email   = COALESCE($3, customer_email),
+                    payment_status   = COALESCE($4, payment_status),
+                    payment_method   = COALESCE($5, payment_method),
+                    notes            = COALESCE($6, notes),
+                    subtotal         = $7,
+                    discount_percentage = $8,
+                    discount_amount  = $9,
+                    tax_percentage   = $10,
+                    tax_amount       = $11,
+                    total_amount     = $12,
+                    updated_at       = CURRENT_TIMESTAMP
+                 WHERE id = $13`,
+                [
+                    customer_name || null,
+                    customer_phone || null,
+                    customer_email || null,
+                    payment_status || null,
+                    payment_method || null,
+                    notes || null,
+                    subtotal,
+                    finalDiscount,
+                    discountAmount,
+                    finalTax,
+                    taxAmount,
+                    totalAmount,
+                    id,
+                ]
+            );
+
+            updatedItems = validatedItems;
+        } else {
+            // No items change — just update customer info, status, method, notes
+            // Recalculate totals if discount or tax changed without new items
+            if (discount_percentage !== undefined || tax_percentage !== undefined) {
+                const subtotal = parseFloat(existing.subtotal);
+                const finalDiscount = discount_percentage !== undefined ? parseFloat(discount_percentage) : parseFloat(existing.discount_percentage);
+                const finalTax = tax_percentage !== undefined ? parseFloat(tax_percentage) : parseFloat(existing.tax_percentage);
+
+                const discountAmount = (subtotal * finalDiscount) / 100;
+                const afterDiscount = subtotal - discountAmount;
+                const taxAmount = (afterDiscount * finalTax) / 100;
+                const totalAmount = afterDiscount + taxAmount;
+
+                await client.query(
+                    `UPDATE bills SET
+                        customer_name    = COALESCE($1, customer_name),
+                        customer_phone   = COALESCE($2, customer_phone),
+                        customer_email   = COALESCE($3, customer_email),
+                        payment_status   = COALESCE($4, payment_status),
+                        payment_method   = COALESCE($5, payment_method),
+                        notes            = COALESCE($6, notes),
+                        discount_percentage = $7,
+                        discount_amount  = $8,
+                        tax_percentage   = $9,
+                        tax_amount       = $10,
+                        total_amount     = $11,
+                        updated_at       = CURRENT_TIMESTAMP
+                     WHERE id = $12`,
+                    [
+                        customer_name || null,
+                        customer_phone || null,
+                        customer_email || null,
+                        payment_status || null,
+                        payment_method || null,
+                        notes || null,
+                        finalDiscount,
+                        discountAmount,
+                        finalTax,
+                        taxAmount,
+                        totalAmount,
+                        id,
+                    ]
+                );
+            } else {
+                await client.query(
+                    `UPDATE bills SET
+                        customer_name  = COALESCE($1, customer_name),
+                        customer_phone = COALESCE($2, customer_phone),
+                        customer_email = COALESCE($3, customer_email),
+                        payment_status = COALESCE($4, payment_status),
+                        payment_method = COALESCE($5, payment_method),
+                        notes          = COALESCE($6, notes),
+                        updated_at     = CURRENT_TIMESTAMP
+                     WHERE id = $7`,
+                    [
+                        customer_name || null,
+                        customer_phone || null,
+                        customer_email || null,
+                        payment_status || null,
+                        payment_method || null,
+                        notes || null,
+                        id,
+                    ]
+                );
+            }
+        }
+
+        await client.query("COMMIT");
+
+        // Fetch updated bill
+        const result = await client.query("SELECT * FROM bills WHERE id = $1", [id]);
+        const itemsResult = await client.query(
+            "SELECT * FROM bill_items WHERE bill_id = $1 ORDER BY id",
             [id]
         );
 
@@ -776,10 +959,9 @@ router.put("/:id", authenticateToken, async (req, res) => {
             items: itemsResult.rows,
         };
 
-        // Send email if requested and customer has email
         let emailResult = null;
-        if (send_email !== false && result.rows[0].customer_email) {
-            emailResult = await sendBillEmail(id);
+        if (send_email === true && result.rows[0].customer_email) {
+            emailResult = await sendBillEmail(parseInt(id));
         }
 
         res.json({
@@ -789,12 +971,15 @@ router.put("/:id", authenticateToken, async (req, res) => {
             email: emailResult,
         });
     } catch (error) {
+        await client.query("ROLLBACK");
         console.error("Error updating bill:", error);
         res.status(500).json({
             success: false,
             message: "Failed to update bill",
             error: error.message,
         });
+    } finally {
+        client.release();
     }
 });
 
