@@ -173,7 +173,7 @@ router.get("/", authenticateToken, async (req, res) => {
             query += ` AND DATE(b.created_at) <= $${params.length}`;
         }
 
-        query += ` ORDER BY b.created_at DESC`;
+        query += ` ORDER BY b.id DESC`;
 
         // Add pagination
         params.push(parseInt(limit));
@@ -244,7 +244,7 @@ router.get("/today", authenticateToken, async (req, res) => {
             `SELECT b.*
              FROM bills b
              WHERE DATE(b.created_at) = CURRENT_DATE
-             ORDER BY b.created_at DESC`
+             ORDER BY b.id DESC`
         );
 
         // Fetch items for each bill
@@ -334,7 +334,7 @@ router.get("/search", authenticateToken, async (req, res) => {
                 b.customer_name ILIKE $1 OR
                 b.customer_phone ILIKE $1 OR
                 b.customer_email ILIKE $1
-             ORDER BY b.created_at DESC
+             ORDER BY b.id DESC
              LIMIT 50`,
             [searchTerm]
         );
@@ -500,10 +500,12 @@ router.post("/", authenticateToken, async (req, res) => {
             customer_name,
             customer_phone,
             customer_email,
-            discount_percentage = 0,
+            discount_amount = 0,
             tax_percentage,
             payment_method = "cash",
+            split_payments,
             notes,
+            bill_date,
             items,
         } = req.body;
 
@@ -610,8 +612,7 @@ router.post("/", authenticateToken, async (req, res) => {
         }
 
         // Calculate discount, tax, and total
-        const discountAmount =
-            (subtotal * parseFloat(discount_percentage)) / 100;
+        const discountAmount = parseFloat(discount_amount) || 0;
         const amountAfterDiscount = subtotal - discountAmount;
         const taxAmount =
             (amountAfterDiscount * parseFloat(finalTaxPercentage)) / 100;
@@ -629,14 +630,24 @@ router.post("/", authenticateToken, async (req, res) => {
         // Start transaction
         await client.query("BEGIN");
 
+        // Resolve split amounts (only meaningful when payment_method = 'split')
+        const splitCash  = payment_method === "split" ? (parseFloat(split_payments?.cash)  || 0) : 0;
+        const splitUpi   = payment_method === "split" ? (parseFloat(split_payments?.upi)   || 0) : 0;
+        const splitCard  = payment_method === "split" ? (parseFloat(split_payments?.card)  || 0) : 0;
+        const splitOther = payment_method === "split" ? (parseFloat(split_payments?.other) || 0) : 0;
+
+        const billCreatedAt = bill_date ? new Date(bill_date) : new Date();
+
         // Insert bill
         const billResult = await client.query(
             `INSERT INTO bills (
                 bill_number, customer_name, customer_phone, customer_email,
                 subtotal, discount_percentage, discount_amount,
                 tax_percentage, tax_amount, total_amount,
-                payment_method, payment_status, notes
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                payment_method, payment_status, notes,
+                split_cash_amount, split_upi_amount, split_card_amount, split_other_amount,
+                created_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
             RETURNING *`,
             [
                 billNumber,
@@ -644,7 +655,7 @@ router.post("/", authenticateToken, async (req, res) => {
                 customer_phone || null,
                 customer_email || null,
                 subtotal,
-                discount_percentage,
+                0,
                 discountAmount,
                 finalTaxPercentage,
                 taxAmount,
@@ -652,6 +663,11 @@ router.post("/", authenticateToken, async (req, res) => {
                 payment_method,
                 "paid",
                 notes || null,
+                splitCash,
+                splitUpi,
+                splitCard,
+                splitOther,
+                billCreatedAt,
             ]
         );
 
@@ -742,13 +758,15 @@ router.put("/:id", authenticateToken, async (req, res) => {
         const {
             payment_status,
             payment_method,
+            split_payments,
             notes,
             send_email,
             customer_name,
             customer_phone,
             customer_email,
-            discount_percentage,
+            discount_amount,
             tax_percentage,
+            bill_date,
             items,
         } = req.body;
 
@@ -826,10 +844,10 @@ router.put("/:id", authenticateToken, async (req, res) => {
                 });
             }
 
-            const finalDiscount = discount_percentage !== undefined ? parseFloat(discount_percentage) : parseFloat(existing.discount_percentage);
+            const finalDiscount = discount_amount !== undefined ? parseFloat(discount_amount) : parseFloat(existing.discount_amount);
             const finalTax = tax_percentage !== undefined ? parseFloat(tax_percentage) : parseFloat(existing.tax_percentage);
 
-            const discountAmount = (subtotal * finalDiscount) / 100;
+            const discountAmount = finalDiscount;
             const afterDiscount = subtotal - discountAmount;
             const taxAmount = (afterDiscount * finalTax) / 100;
             const totalAmount = afterDiscount + taxAmount;
@@ -858,8 +876,9 @@ router.put("/:id", authenticateToken, async (req, res) => {
                     tax_percentage   = $10,
                     tax_amount       = $11,
                     total_amount     = $12,
+                    created_at       = COALESCE($13, created_at),
                     updated_at       = CURRENT_TIMESTAMP
-                 WHERE id = $13`,
+                 WHERE id = $14`,
                 [
                     customer_name || null,
                     customer_phone || null,
@@ -868,11 +887,12 @@ router.put("/:id", authenticateToken, async (req, res) => {
                     payment_method || null,
                     notes || null,
                     subtotal,
-                    finalDiscount,
+                    0,
                     discountAmount,
                     finalTax,
                     taxAmount,
                     totalAmount,
+                    bill_date ? new Date(bill_date) : null,
                     id,
                 ]
             );
@@ -881,12 +901,12 @@ router.put("/:id", authenticateToken, async (req, res) => {
         } else {
             // No items change — just update customer info, status, method, notes
             // Recalculate totals if discount or tax changed without new items
-            if (discount_percentage !== undefined || tax_percentage !== undefined) {
+            if (discount_amount !== undefined || tax_percentage !== undefined) {
                 const subtotal = parseFloat(existing.subtotal);
-                const finalDiscount = discount_percentage !== undefined ? parseFloat(discount_percentage) : parseFloat(existing.discount_percentage);
+                const finalDiscount = discount_amount !== undefined ? parseFloat(discount_amount) : parseFloat(existing.discount_amount);
                 const finalTax = tax_percentage !== undefined ? parseFloat(tax_percentage) : parseFloat(existing.tax_percentage);
 
-                const discountAmount = (subtotal * finalDiscount) / 100;
+                const discountAmount = finalDiscount;
                 const afterDiscount = subtotal - discountAmount;
                 const taxAmount = (afterDiscount * finalTax) / 100;
                 const totalAmount = afterDiscount + taxAmount;
@@ -904,7 +924,46 @@ router.put("/:id", authenticateToken, async (req, res) => {
                         tax_percentage   = $9,
                         tax_amount       = $10,
                         total_amount     = $11,
+                        created_at       = COALESCE($12, created_at),
                         updated_at       = CURRENT_TIMESTAMP
+                     WHERE id = $13`,
+                    [
+                        customer_name || null,
+                        customer_phone || null,
+                        customer_email || null,
+                        payment_status || null,
+                        payment_method || null,
+                        notes || null,
+                        0,
+                        discountAmount,
+                        finalTax,
+                        taxAmount,
+                        totalAmount,
+                        bill_date ? new Date(bill_date) : null,
+                        id,
+                    ]
+                );
+            } else {
+                const finalMethod = payment_method || existing.payment_method;
+                const updSplitCash  = finalMethod === "split" ? (parseFloat(split_payments?.cash)  || 0) : 0;
+                const updSplitUpi   = finalMethod === "split" ? (parseFloat(split_payments?.upi)   || 0) : 0;
+                const updSplitCard  = finalMethod === "split" ? (parseFloat(split_payments?.card)  || 0) : 0;
+                const updSplitOther = finalMethod === "split" ? (parseFloat(split_payments?.other) || 0) : 0;
+
+                await client.query(
+                    `UPDATE bills SET
+                        customer_name       = COALESCE($1, customer_name),
+                        customer_phone      = COALESCE($2, customer_phone),
+                        customer_email      = COALESCE($3, customer_email),
+                        payment_status      = COALESCE($4, payment_status),
+                        payment_method      = COALESCE($5, payment_method),
+                        notes               = COALESCE($6, notes),
+                        split_cash_amount   = $7,
+                        split_upi_amount    = $8,
+                        split_card_amount   = $9,
+                        split_other_amount  = $10,
+                        created_at          = COALESCE($11, created_at),
+                        updated_at          = CURRENT_TIMESTAMP
                      WHERE id = $12`,
                     [
                         customer_name || null,
@@ -913,32 +972,11 @@ router.put("/:id", authenticateToken, async (req, res) => {
                         payment_status || null,
                         payment_method || null,
                         notes || null,
-                        finalDiscount,
-                        discountAmount,
-                        finalTax,
-                        taxAmount,
-                        totalAmount,
-                        id,
-                    ]
-                );
-            } else {
-                await client.query(
-                    `UPDATE bills SET
-                        customer_name  = COALESCE($1, customer_name),
-                        customer_phone = COALESCE($2, customer_phone),
-                        customer_email = COALESCE($3, customer_email),
-                        payment_status = COALESCE($4, payment_status),
-                        payment_method = COALESCE($5, payment_method),
-                        notes          = COALESCE($6, notes),
-                        updated_at     = CURRENT_TIMESTAMP
-                     WHERE id = $7`,
-                    [
-                        customer_name || null,
-                        customer_phone || null,
-                        customer_email || null,
-                        payment_status || null,
-                        payment_method || null,
-                        notes || null,
+                        updSplitCash,
+                        updSplitUpi,
+                        updSplitCard,
+                        updSplitOther,
+                        bill_date ? new Date(bill_date) : null,
                         id,
                     ]
                 );

@@ -135,15 +135,34 @@ router.get("/", authenticateToken, async (req, res) => {
         );
 
         // === PAYMENT METHOD BREAKDOWN (Today) ===
+        // Split bills contribute their sub-amounts into cash/upi/card/other buckets
         const paymentMethods = await db.query(
-            `SELECT 
-                payment_method,
-                COUNT(*) as count,
-                COALESCE(SUM(total_amount), 0) as total
-             FROM bills
-             WHERE payment_status = 'paid'
-               AND DATE(created_at) = $1
+            `SELECT payment_method, SUM(cnt)::int AS count, SUM(amount) AS total
+             FROM (
+               -- Regular (non-split) bills
+               SELECT payment_method, COUNT(*) AS cnt, SUM(total_amount) AS amount
+               FROM bills
+               WHERE payment_status = 'paid' AND DATE(created_at) = $1 AND payment_method != 'split'
+               GROUP BY payment_method
+               UNION ALL
+               -- Split bills: cash portion
+               SELECT 'cash', 0, COALESCE(SUM(split_cash_amount), 0)
+               FROM bills WHERE payment_status = 'paid' AND DATE(created_at) = $1 AND payment_method = 'split'
+               UNION ALL
+               -- Split bills: upi portion
+               SELECT 'upi', 0, COALESCE(SUM(split_upi_amount), 0)
+               FROM bills WHERE payment_status = 'paid' AND DATE(created_at) = $1 AND payment_method = 'split'
+               UNION ALL
+               -- Split bills: card portion
+               SELECT 'card', 0, COALESCE(SUM(split_card_amount), 0)
+               FROM bills WHERE payment_status = 'paid' AND DATE(created_at) = $1 AND payment_method = 'split'
+               UNION ALL
+               -- Split bills: other portion
+               SELECT 'other', 0, COALESCE(SUM(split_other_amount), 0)
+               FROM bills WHERE payment_status = 'paid' AND DATE(created_at) = $1 AND payment_method = 'split'
+             ) combined
              GROUP BY payment_method
+             HAVING SUM(amount) > 0
              ORDER BY total DESC`,
             [today]
         );
